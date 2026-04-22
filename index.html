@@ -1,0 +1,1040 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Page Replacement Simulator | OS Lab</title>
+  <meta name="description" content="Simulate and visualize FIFO, LRU, and Optimal page replacement algorithms step-by-step with interactive frame visualization and page fault analysis." />
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@300;400;500;600;700&family=Fira+Code:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    /* ══════════════════════════════
+       DESIGN TOKENS
+    ══════════════════════════════ */
+    :root {
+      --bg:          #07090f;
+      --bg2:         #0d1117;
+      --surface:     #111827;
+      --card:        #141d2e;
+      --card2:       #1a2540;
+      --border:      rgba(255,255,255,.07);
+      --border-bright: rgba(255,255,255,.14);
+
+      --fifo:  #f97316;
+      --lru:   #22d3ee;
+      --opt:   #a78bfa;
+      --green: #4ade80;
+      --red:   #f87171;
+      --gold:  #fbbf24;
+
+      --text:       #e2e8f0;
+      --text-muted: #64748b;
+      --text-dim:   #334155;
+
+      --glow-fifo: rgba(249,115,22,.35);
+      --glow-lru:  rgba(34,211,238,.35);
+      --glow-opt:  rgba(167,139,250,.35);
+
+      --radius:    16px;
+      --radius-sm: 10px;
+      --radius-xs: 6px;
+
+      --transition: .22s cubic-bezier(.4,0,.2,1);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html { scroll-behavior: smooth; }
+
+    body {
+      font-family: 'Space Grotesk', sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* ── Gradient mesh background ── */
+    body::before {
+      content: '';
+      position: fixed; inset: 0; z-index: 0; pointer-events: none;
+      background:
+        radial-gradient(ellipse 80% 60% at 10% 0%,   rgba(249,115,22,.07) 0%, transparent 60%),
+        radial-gradient(ellipse 70% 60% at 90% 100%,  rgba(34,211,238,.06) 0%, transparent 60%),
+        radial-gradient(ellipse 60% 50% at 50%  50%,  rgba(167,139,250,.04) 0%, transparent 70%);
+    }
+
+    /* ══════════════════════════════
+       SCROLLBAR
+    ══════════════════════════════ */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: var(--border-bright); border-radius: 99px; }
+
+    /* ══════════════════════════════
+       LAYOUT WRAPPER
+    ══════════════════════════════ */
+    .app { position: relative; z-index: 1; display: flex; flex-direction: column; min-height: 100vh; }
+
+    /* ══════════════════════════════
+       TOPBAR
+    ══════════════════════════════ */
+    .topbar {
+      display: flex; align-items: center; justify-content: space-between;
+      padding: 1rem 2rem;
+      border-bottom: 1px solid var(--border);
+      background: rgba(7,9,15,.85);
+      backdrop-filter: blur(12px);
+      position: sticky; top: 0; z-index: 100;
+    }
+    .topbar-brand {
+      display: flex; align-items: center; gap: .75rem;
+    }
+    .brand-icon {
+      width: 34px; height: 34px; border-radius: 8px;
+      background: linear-gradient(135deg, var(--fifo) 0%, var(--opt) 100%);
+      display: flex; align-items: center; justify-content: center;
+    }
+    .brand-icon svg { width: 18px; height: 18px; }
+    .brand-name {
+      font-size: .95rem; font-weight: 700; letter-spacing: -.01em;
+    }
+    .brand-sub {
+      font-size: .72rem; color: var(--text-muted); margin-left: .2rem;
+    }
+    .topbar-tag {
+      background: rgba(167,139,250,.12); border: 1px solid rgba(167,139,250,.3);
+      color: var(--opt); border-radius: 99px; padding: .25rem .8rem;
+      font-size: .72rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+    }
+
+    /* ══════════════════════════════
+       PAGE HERO
+    ══════════════════════════════ */
+    .hero {
+      padding: 3.5rem 2rem 2rem;
+      max-width: 900px; margin: 0 auto; width: 100%;
+      text-align: center;
+    }
+    .hero-eyebrow {
+      display: inline-flex; align-items: center; gap: .5rem;
+      font-size: .75rem; font-weight: 600; letter-spacing: .1em; text-transform: uppercase;
+      color: var(--text-muted); margin-bottom: 1.2rem;
+    }
+    .hero-eyebrow::before, .hero-eyebrow::after {
+      content: ''; display: block; width: 28px; height: 1px; background: var(--border-bright);
+    }
+    .hero h1 {
+      font-size: clamp(2.2rem, 5vw, 3.4rem); font-weight: 700; line-height: 1.1; letter-spacing: -.03em;
+    }
+    .hero h1 .word-page { color: var(--text); }
+    .hero h1 .word-replacement {
+      background: linear-gradient(90deg, var(--fifo), var(--opt));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text;
+    }
+    .hero p {
+      color: var(--text-muted); font-size: 1rem; margin-top: .9rem; max-width: 520px; margin-inline: auto; line-height: 1.6;
+    }
+
+    /* ══════════════════════════════
+       MAIN CONTENT
+    ══════════════════════════════ */
+    main {
+      max-width: 1140px; margin: 0 auto; padding: 0 1.5rem 5rem; width: 100%;
+    }
+
+    /* ══════════════════════════════
+       CONFIG PANEL
+    ══════════════════════════════ */
+    .config-panel {
+      background: var(--card);
+      border: 1px solid var(--border-bright);
+      border-radius: var(--radius);
+      padding: 1.75rem 2rem;
+      margin-bottom: 2.5rem;
+      position: relative; overflow: hidden;
+    }
+    .config-panel::before {
+      content: ''; position: absolute; top: 0; left: 0; right: 0; height: 2px;
+      background: linear-gradient(90deg, var(--fifo), var(--opt), var(--lru));
+    }
+    .config-panel-header {
+      display: flex; align-items: center; gap: .75rem; margin-bottom: 1.5rem;
+    }
+    .config-panel-header .icon {
+      width: 28px; height: 28px; border-radius: 6px;
+      background: rgba(167,139,250,.15); border: 1px solid rgba(167,139,250,.3);
+      display: flex; align-items: center; justify-content: center; color: var(--opt); font-size: .85rem;
+    }
+    .config-panel-header h2 {
+      font-size: .8rem; font-weight: 600; text-transform: uppercase; letter-spacing: .1em;
+      color: var(--text-muted);
+    }
+
+    .input-row {
+      display: grid; grid-template-columns: 1fr 160px; gap: 1rem; margin-bottom: 1.2rem;
+    }
+    @media(max-width:600px){ .input-row { grid-template-columns: 1fr; } }
+
+    .field { display: flex; flex-direction: column; gap: .5rem; }
+    .field label {
+      font-size: .75rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase;
+      color: var(--text-muted);
+    }
+    .field input {
+      background: var(--bg2); border: 1px solid var(--border-bright);
+      border-radius: var(--radius-sm); padding: .7rem 1rem;
+      color: var(--text); font-family: 'Fira Code', monospace; font-size: .9rem;
+      outline: none; transition: border-color var(--transition), box-shadow var(--transition);
+      width: 100%;
+    }
+    .field input:focus {
+      border-color: var(--opt); box-shadow: 0 0 0 3px rgba(167,139,250,.18);
+    }
+    .field input::placeholder { color: var(--text-dim); font-family: 'Fira Code', monospace; }
+
+    .btn-row { display: flex; gap: .75rem; flex-wrap: wrap; }
+
+    .btn {
+      display: inline-flex; align-items: center; gap: .5rem;
+      font-family: 'Space Grotesk', sans-serif; font-size: .88rem; font-weight: 600;
+      padding: .7rem 1.6rem; border: none; border-radius: var(--radius-sm);
+      cursor: pointer; transition: all var(--transition); position: relative; overflow: hidden;
+      letter-spacing: .01em;
+    }
+    .btn::after {
+      content: ''; position: absolute; inset: 0; transition: opacity var(--transition);
+      background: rgba(255,255,255,.08); opacity: 0; border-radius: inherit;
+    }
+    .btn:hover::after { opacity: 1; }
+    .btn:active { transform: scale(.97); }
+
+    .btn-run {
+      background: linear-gradient(135deg, var(--fifo), var(--opt));
+      color: #fff; box-shadow: 0 0 24px rgba(249,115,22,.25);
+    }
+    .btn-run:hover { box-shadow: 0 0 36px rgba(249,115,22,.4); }
+
+    .btn-ghost {
+      background: transparent; color: var(--text-muted);
+      border: 1px solid var(--border-bright);
+    }
+    .btn-ghost:hover { color: var(--text); border-color: var(--border-bright); }
+
+    .error-box {
+      background: rgba(248,113,113,.1); border: 1px solid rgba(248,113,113,.35);
+      border-radius: var(--radius-xs); padding: .7rem 1rem;
+      font-size: .83rem; color: var(--red); display: none; margin-top: .8rem;
+    }
+
+    /* ══════════════════════════════
+       SECTION LABEL
+    ══════════════════════════════ */
+    .section-label {
+      font-size: .72rem; font-weight: 700; letter-spacing: .1em; text-transform: uppercase;
+      color: var(--text-dim); margin-bottom: 1rem;
+      display: flex; align-items: center; gap: .75rem;
+    }
+    .section-label::after {
+      content: ''; flex: 1; height: 1px; background: var(--border);
+    }
+
+    /* ══════════════════════════════
+       OUTPUT (hidden until sim runs)
+    ══════════════════════════════ */
+    .output-hidden { display: none !important; }
+
+    /* ── Ref string chips ── */
+    .ref-strip {
+      display: flex; flex-wrap: wrap; gap: .35rem;
+      background: var(--bg2); border: 1px solid var(--border);
+      border-radius: var(--radius-sm); padding: .8rem 1rem;
+    }
+    .ref-chip {
+      font-family: 'Fira Code', monospace; font-size: .85rem; font-weight: 600;
+      padding: .2rem .6rem; border-radius: var(--radius-xs);
+      background: var(--card2); border: 1px solid var(--border-bright);
+      color: var(--text-muted); transition: all .15s;
+    }
+    .ref-chip.hl { background: rgba(167,139,250,.2); border-color: var(--opt); color: var(--text); }
+
+    /* ══════════════════════════════
+       SUMMARY CARDS
+    ══════════════════════════════ */
+    .summary-grid {
+      display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem;
+      margin-bottom: 2rem;
+    }
+    @media(max-width:740px){ .summary-grid { grid-template-columns: repeat(2,1fr); } }
+    @media(max-width:420px){ .summary-grid { grid-template-columns: 1fr; } }
+
+    .stat-card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--radius); padding: 1.25rem 1.4rem;
+      position: relative; overflow: hidden; transition: border-color var(--transition), transform var(--transition);
+    }
+    .stat-card:hover { transform: translateY(-2px); }
+    .stat-card::before {
+      content: ''; position: absolute; top: 0; left: 0; right: 0; height: 3px;
+      border-radius: var(--radius) var(--radius) 0 0;
+    }
+    .stat-card.s-fifo { border-color: rgba(249,115,22,.25); }
+    .stat-card.s-fifo::before { background: var(--fifo); }
+    .stat-card.s-lru  { border-color: rgba(34,211,238,.25); }
+    .stat-card.s-lru::before  { background: var(--lru); }
+    .stat-card.s-opt  { border-color: rgba(167,139,250,.25); }
+    .stat-card.s-opt::before  { background: var(--opt); }
+    .stat-card.s-best { border-color: rgba(74,222,128,.25); }
+    .stat-card.s-best::before { background: var(--green); }
+
+    .stat-label { font-size: .7rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--text-muted); margin-bottom: .55rem; }
+    .stat-value {
+      font-size: 2.4rem; font-weight: 700; font-family: 'Fira Code', monospace; line-height: 1;
+    }
+    .stat-card.s-fifo .stat-value { color: var(--fifo); }
+    .stat-card.s-lru  .stat-value { color: var(--lru); }
+    .stat-card.s-opt  .stat-value { color: var(--opt); }
+    .stat-card.s-best .stat-value { color: var(--green); font-size: 1.5rem; }
+    .stat-sub { font-size: .75rem; color: var(--text-muted); margin-top: .35rem; }
+
+    /* Glow ring on hover */
+    .stat-card.s-fifo:hover { box-shadow: 0 0 24px rgba(249,115,22,.1); }
+    .stat-card.s-lru:hover  { box-shadow: 0 0 24px rgba(34,211,238,.1); }
+    .stat-card.s-opt:hover  { box-shadow: 0 0 24px rgba(167,139,250,.1); }
+    .stat-card.s-best:hover { box-shadow: 0 0 24px rgba(74,222,128,.1); }
+
+    /* ══════════════════════════════
+       ALGO SWITCHER (pill tabs)
+    ══════════════════════════════ */
+    .algo-switcher {
+      display: flex; gap: .5rem; background: var(--bg2); border: 1px solid var(--border);
+      border-radius: 12px; padding: .35rem; width: fit-content; margin-bottom: 1.5rem;
+    }
+    .algo-pill {
+      padding: .55rem 1.4rem; border-radius: 8px; font-size: .85rem; font-weight: 600;
+      cursor: pointer; transition: all var(--transition); color: var(--text-muted);
+      user-select: none; display: flex; align-items: center; gap: .45rem;
+    }
+    .algo-pill .dot {
+      width: 7px; height: 7px; border-radius: 50%; opacity: .5; transition: opacity var(--transition);
+    }
+    .algo-pill:hover { color: var(--text); }
+    .algo-pill.active-fifo { background: var(--card2); color: var(--fifo); }
+    .algo-pill.active-fifo .dot { background: var(--fifo); opacity: 1; }
+    .algo-pill.active-lru  { background: var(--card2); color: var(--lru); }
+    .algo-pill.active-lru  .dot { background: var(--lru);  opacity: 1; }
+    .algo-pill.active-opt  { background: var(--card2); color: var(--opt); }
+    .algo-pill.active-opt  .dot { background: var(--opt);  opacity: 1; }
+    .algo-pill .fault-badge {
+      font-size: .68rem; font-family: 'Fira Code', monospace; opacity: .7;
+    }
+
+    /* ══════════════════════════════
+       ALGO INFO PILL
+    ══════════════════════════════ */
+    .algo-info {
+      border-radius: var(--radius-sm); padding: .8rem 1.1rem;
+      font-size: .83rem; line-height: 1.55; margin-bottom: 1.25rem;
+      border-left: 3px solid transparent;
+    }
+    .algo-info.fifo-info { background: rgba(249,115,22,.08); border-color: var(--fifo); }
+    .algo-info.lru-info  { background: rgba(34,211,238,.08);  border-color: var(--lru); }
+    .algo-info.opt-info  { background: rgba(167,139,250,.08); border-color: var(--opt); }
+    .algo-info strong { color: var(--text); }
+    .algo-info span { color: var(--text-muted); }
+
+    /* ══════════════════════════════
+       VIZ TABLE CARD
+    ══════════════════════════════ */
+    .viz-card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: var(--radius); overflow: hidden;
+    }
+    .viz-card-header {
+      padding: 1rem 1.4rem; border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;
+    }
+    .viz-card-header h3 {
+      font-size: .88rem; font-weight: 700; display: flex; align-items: center; gap: .6rem;
+    }
+    .viz-card-header .algo-dot {
+      width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0;
+    }
+    .legend {
+      display: flex; gap: .9rem; font-size: .72rem; color: var(--text-muted);
+    }
+    .legend-item { display: flex; align-items: center; gap: .35rem; }
+    .legend-dot { width: 8px; height: 8px; border-radius: 3px; }
+
+    .table-scroll { overflow-x: auto; padding-bottom: .25rem; }
+    .scroll-hint {
+      font-size: .7rem; color: var(--text-dim); padding: .35rem 1.4rem;
+      text-align: right; font-style: italic;
+    }
+
+    table { width: 100%; border-collapse: collapse; font-size: .83rem; }
+    thead th {
+      background: var(--bg2); padding: .6rem .9rem; text-align: center;
+      font-weight: 600; font-size: .72rem; color: var(--text-muted);
+      text-transform: uppercase; letter-spacing: .06em; white-space: nowrap;
+      border-bottom: 1px solid var(--border);
+      position: sticky; top: 0;
+    }
+    thead th:first-child { text-align: left; border-right: 1px solid var(--border); min-width: 90px; }
+    tbody tr { border-bottom: 1px solid rgba(255,255,255,.03); transition: background var(--transition); }
+    tbody tr:hover { background: rgba(255,255,255,.025); }
+    tbody td {
+      padding: .55rem .9rem; text-align: center; white-space: nowrap;
+      font-family: 'Fira Code', monospace;
+    }
+    tbody td:first-child {
+      text-align: left; font-family: 'Space Grotesk', sans-serif;
+      font-weight: 500; border-right: 1px solid var(--border);
+      color: var(--text-muted); font-size: .78rem;
+    }
+
+    /* Column header color */
+    .th-ref { font-family: 'Fira Code', monospace !important; font-weight: 600 !important; }
+
+    .frame-cell {
+      display: inline-flex; align-items: center; justify-content: center;
+      min-width: 28px; min-height: 24px; border-radius: var(--radius-xs);
+      padding: .15rem .5rem; font-weight: 600; font-size: .83rem;
+      background: var(--bg2); color: var(--text-muted);
+      border: 1px solid transparent;
+    }
+    .frame-cell.new-entry {
+      background: rgba(167,139,250,.18); color: #c4b5fd;
+      border-color: rgba(167,139,250,.5);
+      animation: popIn .28s cubic-bezier(.34,1.56,.64,1);
+    }
+    @keyframes popIn {
+      0%  { transform: scale(.6); opacity: 0; }
+      100%{ transform: scale(1);  opacity: 1; }
+    }
+    .frame-cell.empty { color: var(--text-dim); background: transparent; border-color: var(--border); }
+
+    .badge-fault {
+      display: inline-flex; align-items: center; gap: .25rem;
+      background: rgba(248,113,113,.12); color: var(--red);
+      border: 1px solid rgba(248,113,113,.35);
+      border-radius: var(--radius-xs); padding: .18rem .55rem;
+      font-size: .7rem; font-weight: 700; letter-spacing: .04em;
+      font-family: 'Space Grotesk', sans-serif;
+    }
+    .badge-hit {
+      display: inline-flex; align-items: center; gap: .25rem;
+      background: rgba(74,222,128,.1); color: var(--green);
+      border: 1px solid rgba(74,222,128,.3);
+      border-radius: var(--radius-xs); padding: .18rem .55rem;
+      font-size: .7rem; font-weight: 700; letter-spacing: .04em;
+      font-family: 'Space Grotesk', sans-serif;
+    }
+
+    .viz-footer {
+      padding: 1rem 1.4rem; border-top: 1px solid var(--border);
+      display: flex; flex-wrap: wrap; gap: 1.2rem; align-items: center;
+    }
+    .viz-footer .stat { font-size: .8rem; color: var(--text-muted); }
+    .viz-footer .stat strong { font-family: 'Fira Code', monospace; font-size: .9rem; }
+
+    /* ══════════════════════════════
+       ALGO SECTIONS
+    ══════════════════════════════ */
+    .algo-section { display: none; }
+    .algo-section.active { display: block; animation: fadeSlide .28s ease; }
+    @keyframes fadeSlide {
+      from { opacity: 0; transform: translateY(10px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+
+    /* ══════════════════════════════
+       COMPARISON CHART
+    ══════════════════════════════ */
+    .compare-section { margin-top: 2.5rem; }
+    .compare-grid {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem;
+    }
+    @media(max-width:640px){ .compare-grid { grid-template-columns: 1fr; } }
+
+    .compare-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+      padding: 1.5rem 1.6rem;
+    }
+    .compare-card h3 {
+      font-size: .85rem; font-weight: 700; margin-bottom: 1.4rem; color: var(--text-muted);
+      text-transform: uppercase; letter-spacing: .07em;
+    }
+
+    /* Bar chart */
+    .bar-chart { display: flex; flex-direction: column; gap: 1.1rem; }
+    .bar-row { display: flex; align-items: center; gap: .9rem; }
+    .bar-label { width: 52px; font-size: .78rem; font-weight: 700; flex-shrink: 0; }
+    .bar-track {
+      flex: 1; height: 26px; background: var(--bg2); border-radius: 6px; overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .bar-fill {
+      height: 100%; border-radius: 5px; display: flex; align-items: center;
+      justify-content: flex-end; padding-right: 8px;
+      font-size: .75rem; font-weight: 700; color: rgba(255,255,255,.9);
+      font-family: 'Fira Code', monospace;
+      transition: width 1s cubic-bezier(.23,1,.32,1);
+    }
+    .bar-fifo { background: linear-gradient(90deg, rgba(249,115,22,.5), var(--fifo)); }
+    .bar-lru  { background: linear-gradient(90deg, rgba(34,211,238,.5),  var(--lru)); }
+    .bar-opt  { background: linear-gradient(90deg, rgba(167,139,250,.5), var(--opt)); }
+    .bar-count { width: 28px; font-family: 'Fira Code', monospace; font-size: .82rem; font-weight: 700; flex-shrink: 0; }
+
+    /* Ringed metric cards */
+    .metric-cards { display: flex; flex-direction: column; gap: .85rem; }
+    .metric-row {
+      display: flex; align-items: center; justify-content: space-between;
+      background: var(--bg2); border: 1px solid var(--border);
+      border-radius: var(--radius-sm); padding: .8rem 1rem;
+      transition: border-color var(--transition);
+    }
+    .metric-row:hover { border-color: var(--border-bright); }
+    .metric-row .ml { display: flex; flex-direction: column; gap: .2rem; }
+    .metric-row .ml .name { font-size: .82rem; font-weight: 600; }
+    .metric-row .ml .desc { font-size: .72rem; color: var(--text-muted); }
+    .metric-row .mr { display: flex; align-items: center; gap: .7rem; }
+    .metric-row .mr .pct {
+      font-size: 1.2rem; font-weight: 700; font-family: 'Fira Code', monospace;
+    }
+    .ring-wrap { position: relative; width: 44px; height: 44px; }
+    .ring-wrap svg { transform: rotate(-90deg); }
+    .ring-track { fill: none; stroke: var(--bg); stroke-width: 4; }
+    .ring-fill  { fill: none; stroke-width: 4; stroke-linecap: round; transition: stroke-dashoffset 1s cubic-bezier(.23,1,.32,1); }
+
+    .winner-badge {
+      display: inline-flex; align-items: center; gap: .3rem;
+      background: rgba(74,222,128,.12); border: 1px solid rgba(74,222,128,.3);
+      color: var(--green); border-radius: 99px; padding: .2rem .65rem;
+      font-size: .68rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase;
+    }
+
+    /* ══════════════════════════════
+       FOOTER
+    ══════════════════════════════ */
+    footer {
+      border-top: 1px solid var(--border); padding: 1.5rem 2rem;
+      text-align: center; font-size: .75rem; color: var(--text-dim);
+    }
+
+    /* ══════════════════════════════
+       ANIMATIONS
+    ══════════════════════════════ */
+    .anim-in { animation: fadeSlide .4s ease both; }
+    .anim-delay-1 { animation-delay: .05s; }
+    .anim-delay-2 { animation-delay: .1s; }
+    .anim-delay-3 { animation-delay: .15s; }
+
+    /* ── Responsive ── */
+    @media(max-width:500px){
+      .topbar { padding: .8rem 1rem; }
+      .config-panel { padding: 1.2rem; }
+      .hero { padding: 2rem 1rem 1.5rem; }
+      .algo-switcher { flex-wrap: wrap; }
+    }
+  </style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ── Topbar ── -->
+  <nav class="topbar" role="navigation" aria-label="Main Navigation">
+    <div class="topbar-brand">
+      <div class="brand-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="2" y="3" width="20" height="14" rx="2"/>
+          <path d="M8 21h8M12 17v4"/>
+          <path d="M7 8h10M7 12h4"/>
+        </svg>
+      </div>
+      <div>
+        <span class="brand-name">PageSim</span>
+        <span class="brand-sub">OS Lab</span>
+      </div>
+    </div>
+    <span class="topbar-tag">Interactive</span>
+  </nav>
+
+  <!-- ── Hero ── -->
+  <section class="hero" aria-label="Page Header">
+    <div class="hero-eyebrow">Operating Systems · Memory Management</div>
+    <h1>
+      <span class="word-page">Page </span>
+      <span class="word-replacement">Replacement</span>
+      <br>Algorithms
+    </h1>
+    <p>Compare FIFO, LRU, and Optimal algorithms with step-by-step frame visualization and fault analysis.</p>
+  </section>
+
+  <!-- ── Main ── -->
+  <main>
+
+    <!-- Configuration -->
+    <div class="config-panel anim-in" id="configPanel">
+      <div class="config-panel-header">
+        <div class="icon">⚙</div>
+        <h2>Simulation Config</h2>
+      </div>
+      <div class="input-row">
+        <div class="field">
+          <label for="refInput">Page Reference String</label>
+          <input
+            type="text" id="refInput"
+            placeholder="e.g.  7 0 1 2 0 3 0 4 2 3 0 3 2"
+            value="7 0 1 2 0 3 0 4 2 3 0 3 2 1 2 0 1 7 0 1"
+            autocomplete="off" spellcheck="false"
+          />
+        </div>
+        <div class="field">
+          <label for="framesInput">Number of Frames</label>
+          <input type="number" id="framesInput" placeholder="3" value="3" min="1" max="20" />
+        </div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-run" onclick="runSimulation()" id="runBtn" aria-label="Run Simulation">
+          <svg width="15" height="15" viewBox="0 0 15 15" fill="none">
+            <polygon points="3,2 13,7.5 3,13" fill="currentColor"/>
+          </svg>
+          Run Simulation
+        </button>
+        <button class="btn btn-ghost" onclick="resetAll()" aria-label="Reset">
+          <svg width="14" height="14" viewBox="0 0 14 14" fill="none">
+            <path d="M2 7A5 5 0 1 1 7 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            <path d="M2 4.5V7H4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          Reset
+        </button>
+      </div>
+      <div class="error-box" id="errorBox" role="alert"></div>
+    </div>
+
+    <!-- Output (hidden until sim runs) -->
+    <div id="outputArea" class="output-hidden">
+
+      <!-- Reference String -->
+      <div class="section-label" style="margin-top:.5rem">Reference String</div>
+      <div class="ref-strip anim-in" id="refChips" style="margin-bottom:2rem"></div>
+
+      <!-- Summary cards -->
+      <div class="section-label">Fault Summary</div>
+      <div class="summary-grid anim-in">
+        <div class="stat-card s-fifo">
+          <div class="stat-label">FIFO</div>
+          <div class="stat-value" id="fifo-total">—</div>
+          <div class="stat-sub">page faults</div>
+        </div>
+        <div class="stat-card s-lru">
+          <div class="stat-label">LRU</div>
+          <div class="stat-value" id="lru-total">—</div>
+          <div class="stat-sub">page faults</div>
+        </div>
+        <div class="stat-card s-opt">
+          <div class="stat-label">Optimal</div>
+          <div class="stat-value" id="opt-total">—</div>
+          <div class="stat-sub">page faults</div>
+        </div>
+        <div class="stat-card s-best">
+          <div class="stat-label">Best Algorithm</div>
+          <div class="stat-value" id="best-algo">—</div>
+          <div class="stat-sub" id="best-sub">fewest faults</div>
+        </div>
+      </div>
+
+      <!-- Algo tabs -->
+      <div class="section-label">Step-by-Step Visualization</div>
+      <div class="algo-switcher" role="tablist" aria-label="Algorithm Selector">
+        <div class="algo-pill active-fifo" id="pill-fifo" onclick="switchTab('fifo')" role="tab" aria-selected="true" tabindex="0">
+          <span class="dot" style="background:var(--fifo)"></span>
+          FIFO
+          <span class="fault-badge" id="pill-fifo-faults"></span>
+        </div>
+        <div class="algo-pill" id="pill-lru" onclick="switchTab('lru')" role="tab" aria-selected="false" tabindex="0">
+          <span class="dot" style="background:var(--lru)"></span>
+          LRU
+          <span class="fault-badge" id="pill-lru-faults"></span>
+        </div>
+        <div class="algo-pill" id="pill-opt" onclick="switchTab('opt')" role="tab" aria-selected="false" tabindex="0">
+          <span class="dot" style="background:var(--opt)"></span>
+          Optimal
+          <span class="fault-badge" id="pill-opt-faults"></span>
+        </div>
+      </div>
+
+      <!-- FIFO -->
+      <div class="algo-section active" id="section-fifo" role="tabpanel">
+        <div class="algo-info fifo-info">
+          <strong>FIFO — First In, First Out:</strong>
+          <span> Replaces the page that has been in memory the longest. Simple queue-based policy; the oldest page is always evicted first.</span>
+        </div>
+        <div id="fifo-viz" class="viz-card"></div>
+      </div>
+
+      <!-- LRU -->
+      <div class="algo-section" id="section-lru" role="tabpanel">
+        <div class="algo-info lru-info">
+          <strong>LRU — Least Recently Used:</strong>
+          <span> Replaces the page that has not been accessed for the longest time. Prioritizes recently used pages, leveraging temporal locality.</span>
+        </div>
+        <div id="lru-viz" class="viz-card"></div>
+      </div>
+
+      <!-- Optimal -->
+      <div class="algo-section" id="section-opt" role="tabpanel">
+        <div class="algo-info opt-info">
+          <strong>Optimal (Bélády's Algorithm):</strong>
+          <span> Replaces the page that will not be needed for the longest time in the future. Theoretical benchmark requiring future knowledge — minimum possible faults.</span>
+        </div>
+        <div id="opt-viz" class="viz-card"></div>
+      </div>
+
+      <!-- Comparison -->
+      <div class="compare-section">
+        <div class="section-label">Comparative Analysis</div>
+        <div class="compare-grid">
+          <div class="compare-card anim-in">
+            <h3>Page Faults — Bar Chart</h3>
+            <div class="bar-chart" id="barChart"></div>
+          </div>
+          <div class="compare-card anim-in anim-delay-1">
+            <h3>Hit Rate by Algorithm</h3>
+            <div class="metric-cards" id="metricCards"></div>
+          </div>
+        </div>
+      </div>
+
+    </div><!-- /outputArea -->
+
+  </main>
+
+  <footer>
+    Page Replacement Algorithms Simulator &mdash; Operating Systems Lab &bull; Built for education
+  </footer>
+
+</div><!-- /app -->
+
+<script>
+/* ═══════════════════════════════════════════
+   ALGORITHMS
+═══════════════════════════════════════════ */
+
+function fifoAlgo(refs, fc) {
+  let frames = [], queue = [], steps = [];
+  for (let i = 0; i < refs.length; i++) {
+    const page = refs[i];
+    let fault = false, replaced = null;
+    if (!frames.includes(page)) {
+      fault = true;
+      if (frames.length < fc) {
+        frames.push(page); queue.push(page);
+      } else {
+        replaced = queue.shift();
+        frames[frames.indexOf(replaced)] = page;
+        queue.push(page);
+      }
+    }
+    steps.push({ ref: page, frames: [...frames], fault, replaced, newEntry: fault ? page : null });
+  }
+  return steps;
+}
+
+function lruAlgo(refs, fc) {
+  let frames = [], used = [], steps = [];
+  for (let i = 0; i < refs.length; i++) {
+    const page = refs[i];
+    let fault = false, replaced = null;
+    if (frames.includes(page)) {
+      used = used.filter(p => p !== page); used.push(page);
+    } else {
+      fault = true;
+      if (frames.length < fc) {
+        frames.push(page); used.push(page);
+      } else {
+        replaced = used.shift();
+        frames[frames.indexOf(replaced)] = page;
+        used.push(page);
+      }
+    }
+    steps.push({ ref: page, frames: [...frames], fault, replaced, newEntry: fault ? page : null });
+  }
+  return steps;
+}
+
+function optimalAlgo(refs, fc) {
+  let frames = [], steps = [];
+  for (let i = 0; i < refs.length; i++) {
+    const page = refs[i];
+    let fault = false, replaced = null;
+    if (!frames.includes(page)) {
+      fault = true;
+      if (frames.length < fc) {
+        frames.push(page);
+      } else {
+        let farthest = -1, victim = frames[0];
+        for (const fp of frames) {
+          const n = refs.indexOf(fp, i + 1);
+          if (n === -1) { victim = fp; break; }
+          if (n > farthest) { farthest = n; victim = fp; }
+        }
+        replaced = victim;
+        frames[frames.indexOf(victim)] = page;
+      }
+    }
+    steps.push({ ref: page, frames: [...frames], fault, replaced, newEntry: fault ? page : null });
+  }
+  return steps;
+}
+
+/* ═══════════════════════════════════════════
+   RENDER TABLE
+═══════════════════════════════════════════ */
+function renderTable(steps, fc, algoName, color, colorVar) {
+  const faults = steps.filter(s => s.fault).length;
+  const hits   = steps.length - faults;
+  const hitRate = ((hits / steps.length) * 100).toFixed(1);
+
+  let html = `
+    <div class="viz-card-header">
+      <h3><span class="algo-dot" style="background:${color}"></span>${algoName}</h3>
+      <div class="legend">
+        <span class="legend-item"><span class="legend-dot" style="background:var(--green)"></span>Hit</span>
+        <span class="legend-item"><span class="legend-dot" style="background:var(--red)"></span>Fault</span>
+        <span class="legend-item"><span class="legend-dot" style="background:var(--opt)"></span>Replaced</span>
+      </div>
+    </div>
+    <div class="scroll-hint">← scroll to see all steps →</div>
+    <div class="table-scroll">
+    <table>
+      <thead><tr><th>Row</th>`;
+
+  steps.forEach(s => {
+    html += `<th class="th-ref" style="color:${color}">${s.ref}</th>`;
+  });
+
+  html += `</tr></thead><tbody>`;
+
+  for (let f = 0; f < fc; f++) {
+    html += `<tr><td>Frame ${f + 1}</td>`;
+    steps.forEach(s => {
+      const val = s.frames[f];
+      if (val === undefined || val === null) {
+        html += `<td><span class="frame-cell empty">–</span></td>`;
+      } else {
+        const isNew = s.fault && s.newEntry === val && s.frames[f] === val;
+        html += `<td><span class="frame-cell${isNew ? ' new-entry' : ''}">${val}</span></td>`;
+      }
+    });
+    html += `</tr>`;
+  }
+
+  html += `<tr><td>Status</td>`;
+  steps.forEach(s => {
+    html += s.fault
+      ? `<td><span class="badge-fault">F</span></td>`
+      : `<td><span class="badge-hit">H</span></td>`;
+  });
+  html += `</tr></tbody></table></div>
+    <div class="viz-footer">
+      <span class="stat">Steps: <strong>${steps.length}</strong></span>
+      <span class="stat">Hits: <strong style="color:var(--green)">${hits}</strong></span>
+      <span class="stat">Faults: <strong style="color:var(--red)">${faults}</strong></span>
+      <span class="stat">Hit Rate: <strong style="color:${color}">${hitRate}%</strong></span>
+    </div>`;
+
+  return html;
+}
+
+/* ═══════════════════════════════════════════
+   BAR CHART
+═══════════════════════════════════════════ */
+function renderBarChart(fifoF, lruF, optF) {
+  const max = Math.max(fifoF, lruF, optF, 1);
+  const rows = [
+    { label: 'FIFO', count: fifoF, cls: 'bar-fifo', color: 'var(--fifo)' },
+    { label: 'LRU',  count: lruF,  cls: 'bar-lru',  color: 'var(--lru)' },
+    { label: 'OPT',  count: optF,  cls: 'bar-opt',  color: 'var(--opt)' },
+  ];
+  document.getElementById('barChart').innerHTML = rows.map(b => `
+    <div class="bar-row">
+      <span class="bar-label" style="color:${b.color}">${b.label}</span>
+      <div class="bar-track">
+        <div class="bar-fill ${b.cls}" style="width:${(b.count/max*100).toFixed(1)}%">
+          ${b.count > 0 ? b.count : ''}
+        </div>
+      </div>
+      <span class="bar-count" style="color:${b.color}">${b.count}</span>
+    </div>`).join('');
+}
+
+/* ═══════════════════════════════════════════
+   HIT RATE RINGS
+═══════════════════════════════════════════ */
+function renderMetricCards(fifoSteps, lruSteps, optSteps, best) {
+  const R = 16; const C = 2 * Math.PI * R;
+
+  function card(steps, label, color, colorVar, isBest) {
+    const faults = steps.filter(s => s.fault).length;
+    const hitRate = ((steps.length - faults) / steps.length * 100).toFixed(1);
+    const offset  = C - (hitRate / 100) * C;
+    return `
+      <div class="metric-row">
+        <div class="ml">
+          <span class="name" style="color:${color}">${label}</span>
+          <span class="desc">${faults} fault${faults !== 1 ? 's' : ''} / ${steps.length} refs</span>
+          ${isBest ? '<span class="winner-badge">★ Best</span>' : ''}
+        </div>
+        <div class="mr">
+          <span class="pct" style="color:${color}">${hitRate}%</span>
+          <div class="ring-wrap">
+            <svg width="44" height="44" viewBox="0 0 44 44">
+              <circle class="ring-track" cx="22" cy="22" r="${R}"/>
+              <circle class="ring-fill" cx="22" cy="22" r="${R}"
+                stroke="${color}" stroke-dasharray="${C}" stroke-dashoffset="${offset}"/>
+            </svg>
+          </div>
+        </div>
+      </div>`;
+  }
+
+  const minF = Math.min(
+    fifoSteps.filter(s=>s.fault).length,
+    lruSteps.filter(s=>s.fault).length,
+    optSteps.filter(s=>s.fault).length
+  );
+
+  document.getElementById('metricCards').innerHTML =
+    card(fifoSteps, 'FIFO',    'var(--fifo)', '--fifo', fifoSteps.filter(s=>s.fault).length === minF) +
+    card(lruSteps,  'LRU',     'var(--lru)',  '--lru',  lruSteps.filter(s=>s.fault).length  === minF) +
+    card(optSteps,  'Optimal', 'var(--opt)',  '--opt',  optSteps.filter(s=>s.fault).length  === minF);
+}
+
+/* ═══════════════════════════════════════════
+   TAB SWITCHER
+═══════════════════════════════════════════ */
+function switchTab(name) {
+  ['fifo','lru','opt'].forEach(a => {
+    document.getElementById(`section-${a}`).classList.remove('active');
+    const pill = document.getElementById(`pill-${a}`);
+    pill.className = 'algo-pill';
+    pill.setAttribute('aria-selected', 'false');
+  });
+  document.getElementById(`section-${name}`).classList.add('active');
+  const activePill = document.getElementById(`pill-${name}`);
+  activePill.classList.add(`active-${name}`);
+  activePill.setAttribute('aria-selected', 'true');
+}
+
+/* ═══════════════════════════════════════════
+   ANIMATED COUNTER
+═══════════════════════════════════════════ */
+function animateCount(el, target, duration = 600) {
+  const start = performance.now();
+  function step(now) {
+    const elapsed = now - start;
+    const progress = Math.min(elapsed / duration, 1);
+    const eased = 1 - Math.pow(1 - progress, 3);
+    el.textContent = Math.round(eased * target);
+    if (progress < 1) requestAnimationFrame(step);
+    else el.textContent = target;
+  }
+  requestAnimationFrame(step);
+}
+
+/* ═══════════════════════════════════════════
+   MAIN RUNNER
+═══════════════════════════════════════════ */
+function runSimulation() {
+  const rawRef = document.getElementById('refInput').value.trim();
+  const framesVal = parseInt(document.getElementById('framesInput').value);
+  const errorBox  = document.getElementById('errorBox');
+  errorBox.style.display = 'none';
+
+  if (!rawRef) { showError('Please enter a page reference string.'); return; }
+  const refs = rawRef.split(/[\s,]+/).filter(Boolean);
+  if (refs.length === 0) { showError('Reference string is empty. Use space or comma-separated values.'); return; }
+  if (isNaN(framesVal) || framesVal < 1 || framesVal > 20) { showError('Frames must be between 1 and 20.'); return; }
+
+  const fifoSteps = fifoAlgo(refs, framesVal);
+  const lruSteps  = lruAlgo(refs, framesVal);
+  const optSteps  = optimalAlgo(refs, framesVal);
+
+  const fifoF = fifoSteps.filter(s => s.fault).length;
+  const lruF  = lruSteps.filter(s  => s.fault).length;
+  const optF  = optSteps.filter(s  => s.fault).length;
+
+  // Reference chips
+  document.getElementById('refChips').innerHTML = refs.map((r, i) =>
+    `<span class="ref-chip" id="chip-${i}">${r}</span>`
+  ).join('');
+
+  // Summary counters
+  animateCount(document.getElementById('fifo-total'), fifoF);
+  animateCount(document.getElementById('lru-total'),  lruF);
+  animateCount(document.getElementById('opt-total'),  optF);
+
+  const minF = Math.min(fifoF, lruF, optF);
+  const bestList = [];
+  if (fifoF === minF) bestList.push('FIFO');
+  if (lruF  === minF) bestList.push('LRU');
+  if (optF  === minF) bestList.push('OPT');
+  document.getElementById('best-algo').textContent = bestList.join(' / ');
+  document.getElementById('best-sub').textContent  = `${minF} fault${minF !== 1 ? 's' : ''}`;
+
+  // Pill fault counts
+  document.getElementById('pill-fifo-faults').textContent = `· ${fifoF}`;
+  document.getElementById('pill-lru-faults').textContent  = `· ${lruF}`;
+  document.getElementById('pill-opt-faults').textContent  = `· ${optF}`;
+
+  // Tables
+  document.getElementById('fifo-viz').innerHTML = renderTable(fifoSteps, framesVal, 'FIFO — First In, First Out', 'var(--fifo)', '--fifo');
+  document.getElementById('lru-viz').innerHTML  = renderTable(lruSteps,  framesVal, 'LRU — Least Recently Used',  'var(--lru)',  '--lru');
+  document.getElementById('opt-viz').innerHTML  = renderTable(optSteps,  framesVal, "Optimal — Bélády's Algorithm", 'var(--opt)', '--opt');
+
+  // Charts
+  renderBarChart(fifoF, lruF, optF);
+  renderMetricCards(fifoSteps, lruSteps, optSteps);
+
+  // Reveal output
+  const output = document.getElementById('outputArea');
+  output.classList.remove('output-hidden');
+
+  switchTab('fifo');
+  setTimeout(() => output.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80);
+}
+
+function showError(msg) {
+  const box = document.getElementById('errorBox');
+  box.textContent = '⚠  ' + msg;
+  box.style.display = 'block';
+}
+
+function resetAll() {
+  document.getElementById('refInput').value    = '';
+  document.getElementById('framesInput').value = '';
+  document.getElementById('outputArea').classList.add('output-hidden');
+  document.getElementById('errorBox').style.display = 'none';
+}
+
+/* Keyboard shortcuts */
+document.addEventListener('DOMContentLoaded', () => {
+  ['refInput','framesInput'].forEach(id => {
+    document.getElementById(id).addEventListener('keydown', e => {
+      if (e.key === 'Enter') runSimulation();
+    });
+  });
+  /* Keyboard pill nav */
+  document.querySelectorAll('.algo-pill').forEach(pill => {
+    pill.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        pill.click();
+      }
+    });
+  });
+});
+</script>
+</body>
+</html>
